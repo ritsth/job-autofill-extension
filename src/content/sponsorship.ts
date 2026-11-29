@@ -500,7 +500,13 @@ function labeledExperience(lower: string, kind: 'required' | 'preferred'): strin
       ? '(?:required\\s+)?years?\\s+of\\s+experience|experience\\s+required|minimum\\s+(?:years?\\s+of\\s+)?experience'
       : 'preferred\\s+years?\\s+of\\s+experience|years?\\s+of\\s+experience\\s+preferred';
   // The value can sit after a colon or on the next line, so \s* spans the newline.
-  const m = lower.match(new RegExp(`(?:${label})\\s*[:\\-]?\\s*([^\\n.]{1,40})`));
+  // Ignore labels immediately preceded by an inline year count (e.g. "5 years of
+  // experience required, 8 years preferred") — that's prose, not an ATS field (#476).
+  const m = lower.match(
+    new RegExp(
+      `(?<!\\d\\+?\\s{0,3}(?:(?:years?|yrs?)\\s+of\\s+)?)(?:${label})\\s*[:\\-]?\\s*([^\\n.]{1,40})`,
+    ),
+  );
   const v = m?.[1]?.trim() ?? '';
   // Genuine ATS values follow ":" or a newline (e.g. "Required Years of
   // Experience: Bachelor's degree, 3-5 years"). If the capture begins with a
@@ -603,7 +609,9 @@ function extractExperience(text: string): { required: string | null; preferred: 
     // Prefer "N years <cue>" (the common phrasing) over "<cue> … N years".
     // Keep the windows tight so a cue binds to the adjacent number, not one a
     // clause away ("8 years preferred, 5 years required").
-    const after = lower.match(new RegExp(`${YR}[^.!?]{0,12}?(?:${cues})`));
+    const after = lower.match(
+      new RegExp(`${YR}(?:${EXPERIENCE_NOUN_PHRASE})?[^.!?]{0,12}?(?:${cues})`),
+    );
     if (after) return fmt(after);
     const before = lower.match(new RegExp(`(?:${cues})[^.!?]{0,20}?${YR}`));
     return before ? fmt(before) : null;
