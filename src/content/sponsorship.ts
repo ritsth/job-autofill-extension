@@ -500,11 +500,12 @@ function labeledExperience(lower: string, kind: 'required' | 'preferred'): strin
       ? '(?:required\\s+)?years?\\s+of\\s+experience|experience\\s+required|minimum\\s+(?:years?\\s+of\\s+)?experience'
       : 'preferred\\s+years?\\s+of\\s+experience|years?\\s+of\\s+experience\\s+preferred';
   // The value can sit after a colon or on the next line, so \s* spans the newline.
-  // Ignore labels immediately preceded by an inline year count (e.g. "5 years of
-  // experience required, 8 years preferred") — that's prose, not an ATS field (#476).
+  // Ignore labels immediately preceded by an inline year count on the same line
+  // (e.g. "5 years of experience required, 8 years preferred") without matching
+  // across newlines after an earlier number like "Job ID: 123\nYears of experience" (#476).
   const m = lower.match(
     new RegExp(
-      `(?<!\\d\\+?\\s{0,3}(?:(?:years?|yrs?)\\s+of\\s+)?)(?:${label})\\s*[:\\-]?\\s*([^\\n.]{1,40})`,
+      `(?<!\\d\\+?[ \\t]{0,3}(?:(?:years?|yrs?)[ \\t]+of[ \\t]+)?)(?:${label})\\s*[:\\-]?\\s*([^\\n.]{1,40})`,
     ),
   );
   const v = m?.[1]?.trim() ?? '';
@@ -610,7 +611,7 @@ function extractExperience(text: string): { required: string | null; preferred: 
     // Keep the windows tight so a cue binds to the adjacent number, not one a
     // clause away ("8 years preferred, 5 years required").
     const after = lower.match(
-      new RegExp(`${YR}(?:${EXPERIENCE_NOUN_PHRASE})?[^.!?]{0,12}?(?:${cues})`),
+      new RegExp(`${YR}(?:${EXPERIENCE_NOUN_PHRASE})?[^.!?;,\\n()\\d]{0,12}?(?:${cues})`),
     );
     if (after) return fmt(after);
     const before = lower.match(new RegExp(`(?:${cues})[^.!?]{0,20}?${YR}`));
