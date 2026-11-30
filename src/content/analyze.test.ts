@@ -745,6 +745,39 @@ describe('analyze — experience extraction', () => {
       });
     });
   });
+
+  describe('required figure followed by preferred figure in the same sentence (#476)', () => {
+    it('extracts the first figure as required and the second as preferred', () => {
+      for (const [text, want] of [
+        ['5+ years of experience required, 8 years preferred.', { required: '5+ yrs', preferred: '8+ yrs' }],
+        ['5 years of experience required; 8 years preferred.', { required: '5+ yrs', preferred: '8+ yrs' }],
+        ['5 years of experience required and 8 years preferred.', { required: '5+ yrs', preferred: '8+ yrs' }],
+        ['5 years of experience required, 8 years of experience preferred.', { required: '5+ yrs', preferred: '8+ yrs' }],
+        ['Minimum 5 years of experience required, 8 years preferred.', { required: '5+ yrs', preferred: '8+ yrs' }],
+        ['3 years of experience required, ideally 6 years.', { required: '3+ yrs', preferred: '6+ yrs' }],
+      ] as const) {
+        expect(analyze(text).experience, text).toEqual(want);
+      }
+    });
+
+    it('keeps existing labelled and prose formats working', () => {
+      for (const [text, want] of [
+        ['Required Years of Experience: 5', { required: '5+ yrs', preferred: null }],
+        ['Years of experience: 3-5', { required: '3–5 yrs', preferred: null }],
+        ['Experience required: 3+ years', { required: '3+ yrs', preferred: null }],
+        ['Experience Required\n5 years', { required: '5+ yrs', preferred: null }],
+        ['Minimum experience: 4 years', { required: '4+ yrs', preferred: null }],
+        ['8 years preferred, 5 years required.', { required: '5+ yrs', preferred: '8+ yrs' }],
+        ['At least 5 years of experience, 8 years preferred.', { required: '5+ yrs', preferred: '8+ yrs' }],
+        ['Job ID: 123\nYears of experience: 3-5', { required: '3–5 yrs', preferred: null }],
+        ['Our team has 15 years of experience; 5 years required.', { required: '5+ yrs', preferred: null }],
+        ['Section 3 Years of experience: 5', { required: '5+ yrs', preferred: null }],
+        ['5 years (required).', { required: '5+ yrs', preferred: null }],
+      ] as const) {
+        expect(analyze(text).experience, text).toEqual(want);
+      }
+    });
+  });
 });
 
 describe('the AI eligibility budget survives the downstream prompt cut', () => {
