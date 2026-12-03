@@ -134,7 +134,7 @@ const REFERRAL_QUESTION_GUARD = `^(?!.*(?:${REFERRAL_QUESTION_CUES.join('|')}))`
 
 // A state token can be a location or an instruction such as "state why".
 // Classify individual words in one pass so page-controlled labels cannot cause
-// backtracking. The surrounding rules and their ordering are unchanged.
+// backtracking. State-or-city labels are handled before the general city rule.
 type StateEvidence = 'location' | 'verb' | 'none';
 
 const STATE_VERB_OBJECTS = new Set([
@@ -175,6 +175,12 @@ function stateEvidence(text: string): StateEvidence {
     const codeHelp = next === 'the' && following === 'two' &&
       afterFollowing === 'letter' && words[i + 4] === 'code';
     const theInstruction = next === 'the' && !codeHelp;
+    const whatLocation = next === 'what' && (
+      (following === 'state' && (afterFollowing !== 'of' || words[i + 4] === 'residence')) ||
+      following === 'province' || following === 'region' ||
+      (following === 'your' && afterFollowing === 'state' &&
+        words[i + 4] === 'of' && words[i + 5] === 'residence')
+    );
     const isVerb = !whyHelp && (
       STATE_VERB_PREFIXES.has(previous) || STATE_VERB_OBJECTS.has(next) ||
       (next === 'if' && !ifLocation) || (next === 'when' && !whenApplicable) ||
@@ -186,7 +192,7 @@ function stateEvidence(text: string): StateEvidence {
       // An explanation about a location is not a request for that location.
       const explanationWord = (value: string | undefined) =>
         value === 'why' || value === 'how' || value === 'reason' || value === 'reasons';
-      if (explanationWord(next) ||
+      if (explanationWord(next) || (next === 'what' && !whatLocation) ||
           ((next === 'your' || next === 'a' || next === 'the' || next === 'briefly' ||
             next === 'clearly') && explanationWord(following)) ||
           (next === 'if' && !ifLocation) ||
@@ -204,6 +210,12 @@ function stateEvidence(text: string): StateEvidence {
 
 const STATE_FIELD_RULE: Rule = {
   test: { test: (text) => stateEvidence(text) === 'location' },
+  value: (p) => p.personal.state,
+};
+
+// Match the first requested option before the general city rule.
+const STATE_OR_CITY_FIELD_RULE: Rule = {
+  test: { test: (text) => /\bstate or city\b/.test(normalize(text)) && stateEvidence(text) === 'location' },
   value: (p) => p.personal.state,
 };
 
@@ -264,6 +276,7 @@ export const RULES: Rule[] = [
   // wish or the employer's address. Two independent cues, since they don't share
   // a determiner the way #230's company/title pair did: a nearby travel verb, or
   // a possessive naming the employer's site rather than "your".
+  STATE_OR_CITY_FIELD_RULE,
   {
     test: /^(?!.*\bcity\b[^.!?]{0,30}\b(?:explore|visit|travel)\b)(?!.*\b(?:our|the company.?s)\s+(?:office|headquarters|location)\b).*\bcity\b/,
     value: (p) => p.personal.city,
@@ -333,14 +346,17 @@ function matchRule(label: string, el: HTMLInputElement | HTMLTextAreaElement): R
   if (el instanceof HTMLTextAreaElement) return undefined;
   const visible = visibleLabelParts(el).map(normalize);
   return RULES.find((rule) => {
-    if (rule !== STATE_FIELD_RULE) return rule.test.test(label);
-    return matchesStateField(visible, [
+    if (rule !== STATE_FIELD_RULE && rule !== STATE_OR_CITY_FIELD_RULE) return rule.test.test(label);
+    const attributes = [
       el.getAttribute('placeholder') ?? '',
       el.getAttribute('name') ?? '',
       el.id ?? '',
       humanizeId(el.getAttribute('data-automation-id') ?? ''),
       humanizeId(el.getAttribute('data-fkit-id') ?? ''),
-    ]);
+    ];
+    if (rule === STATE_OR_CITY_FIELD_RULE &&
+        !(visible.length ? visible : attributes).some((text) => rule.test.test(text))) return false;
+    return matchesStateField(visible, attributes);
   });
 }
 

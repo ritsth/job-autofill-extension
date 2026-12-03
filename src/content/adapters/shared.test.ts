@@ -67,6 +67,10 @@ describe('state matching through the fill and question paths', () => {
     'State the year you graduated',
     'State where you heard about us',
     'State if you are willing to relocate',
+    'State what you think about the state of the job market',
+    'State what your state of mind is',
+    'State what state of mind you are in',
+    'Please state what you know about your region',
   ])('review regression: does not fill a state for the verb in "%s"', (label) => {
     const { input, root } = rootFor(label, { name: 'state' });
     expect(applyStandardFills(profile, root).filled).toBe(0);
@@ -78,7 +82,9 @@ describe('state matching through the fill and question paths', () => {
 
   it.each([
     'Please state what state you live in',
+    'State what state of residence applies',
     'State what province you live in',
+    'State what your state of residence is',
     'Please state your resident state',
     'State your primary state of residence',
     'State your preferred region',
@@ -93,6 +99,18 @@ describe('state matching through the fill and question paths', () => {
     const { input, root } = rootFor('Please state desired salary', { name: 'q_17' });
     expect(applyStandardFills(profile, root).filled).toBe(1);
     expect(input.value).toBe('100000');
+  });
+
+  it('fills the state for the requested state-or-city relocation control', () => {
+    const { input, root } = rootFor('Which state or city are you willing to relocate to', { name: 'q_17' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Ohio');
+  });
+
+  it('keeps a visible city label ahead of an unrelated state-or-city attribute', () => {
+    const { input, root } = rootFor('City', { name: 'state or city' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Columbus');
   });
 
   it('uses the state attribute for a generic subdivision label', () => {
@@ -401,7 +419,7 @@ describe('RULES — question prose must not be mistaken for a data field', () =>
     ...DEFAULT_PROFILE,
     personal: {
       ...DEFAULT_PROFILE.personal,
-      city: 'Austin',
+      city: 'Austin', state: 'Texas',
       country: 'USA',
       portfolio: 'jane.dev',
     },
@@ -476,9 +494,15 @@ describe('RULES — question prose must not be mistaken for a data field', () =>
     // wrongly swallow this.
     expect(
       valueFor(
-        'Which state or city are you willing to relocate to, and are you open to travel for this role?',
+        'Which city are you willing to relocate to, and are you open to travel for this role?',
       ),
     ).toBe('Austin');
+    // The issue requests state as the first choice when both are offered.
+    expect(
+      valueFor(
+        'Which state or city are you willing to relocate to, and are you open to travel for this role?',
+      ),
+    ).toBe('Texas');
     expect(valueFor('Country')).toBe('USA');
     expect(valueFor('Country of Residence')).toBe('USA');
     expect(valueFor('What is your country?')).toBe('USA');
@@ -721,8 +745,9 @@ describe('RULES — the remaining field rules, against realistic concatenated la
     expect(valueFor('Please state your city')).toBe('Granville');
   });
 
-  it('retains the existing city-first rule for a state-or-city label', () => {
-    expect(valueFor('Which state or city are you willing to relocate to')).toBe('Granville');
+  it('prefers state for a state-or-city label while retaining city-first for the reverse order', () => {
+    expect(valueFor('Which state or city are you willing to relocate to')).toBe('Ohio');
+    expect(valueFor('Which city or state are you willing to relocate to')).toBe('Granville');
   });
 
   it('resolves salary and the current-job rules', () => {
