@@ -115,7 +115,7 @@ export function fillInput(el: HTMLInputElement | HTMLTextAreaElement, value: str
 }
 
 interface Rule {
-  test: RegExp;
+  test: Pick<RegExp, 'test'>;
   /** Returns the value to fill, or '' to skip. */
   value: (p: Profile) => string;
 }
@@ -131,6 +131,105 @@ const REFERRAL_QUESTION_CUES = [
   String.raw`(?:referral\s+source|source\s+of\s+referral)\b`,
 ] as const;
 const REFERRAL_QUESTION_GUARD = `^(?!.*(?:${REFERRAL_QUESTION_CUES.join('|')}))`;
+
+// A state token can be a location or an instruction such as "state why".
+// Classify individual words in one pass so page-controlled labels cannot cause
+// backtracking.
+type StateEvidence = 'location' | 'verb' | 'none';
+
+const STATE_VERB_OBJECTS = new Set([
+  'why', 'how', 'what', 'where', 'whether', 'your', 'a', 'an', 'reason', 'reasons',
+  'expected', 'desired', 'notice', 'below', 'any', 'briefly', 'clearly',
+]);
+const STATE_VERB_PREFIXES = new Set(['please', 'kindly', 'briefly', 'clearly', 'also']);
+
+function stateEvidence(text: string): StateEvidence {
+  const words = normalize(text).match(/\b[a-z0-9_]+\b/g) ?? [];
+  let foundLocation = false;
+  let foundVerb = false;
+  let explanation = false;
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (word === 'province' || word === 'region') {
+      if (!explanation) foundLocation = true;
+      continue;
+    }
+    if (word !== 'state') continue;
+
+    const previous = words[i - 1];
+    const next = words[i + 1];
+    const following = words[i + 2];
+    const afterFollowing = words[i + 3];
+    const ifLocation = next === 'if' && (
+      following === 'in' || following === 'outside' || following === 'applicable' ||
+      following === 'any' || following === 'us' || following === 'canada' ||
+      (following === 'not' && afterFollowing === 'in') ||
+      (following === 'you' && (afterFollowing === 'live' || afterFollowing === 'are') &&
+        words[i + 4] === 'in')
+    );
+    // A short label can include help text in the same element.
+    const whyHelp = i === 0 && next === 'why' && following === 'we' && afterFollowing === 'ask';
+    const whenApplicable = next === 'when' && following === 'applicable';
+    const timeOrWords = next === 'in' && (following === 'a' || following === 'one' || following === 'your');
+    const codeHelp = next === 'the' && following === 'two' &&
+      afterFollowing === 'letter' && words[i + 4] === 'code';
+    const theInstruction = next === 'the' && !codeHelp;
+    const whatLocation = next === 'what' && (
+      (following === 'state' && (afterFollowing !== 'of' || words[i + 4] === 'residence')) ||
+      following === 'province' || following === 'region' ||
+      (following === 'your' && afterFollowing === 'state' &&
+        words[i + 4] === 'of' && words[i + 5] === 'residence')
+    );
+    const isVerb = !whyHelp && (
+      STATE_VERB_PREFIXES.has(previous) || STATE_VERB_OBJECTS.has(next) ||
+      (next === 'if' && !ifLocation) || (next === 'when' && !whenApplicable) ||
+      timeOrWords || theInstruction
+    );
+
+    if (isVerb) {
+      foundVerb = true;
+      // An explanation about a location is not a request for that location.
+      const explanationWord = (value: string | undefined) =>
+        value === 'why' || value === 'how' || value === 'reason' || value === 'reasons';
+      if (explanationWord(next) || (next === 'what' && !whatLocation) ||
+          ((next === 'your' || next === 'a' || next === 'the' || next === 'briefly' ||
+            next === 'clearly') && explanationWord(following)) ||
+          (next === 'if' && !ifLocation) ||
+          (theInstruction && following !== 'reason' && following !== 'reasons' &&
+            words[i + 4] === 'of' && words[i + 5] !== 'residence')) {
+        explanation = true;
+      }
+    } else if (!explanation) {
+      foundLocation = true;
+    }
+  }
+
+  return foundLocation ? 'location' : foundVerb ? 'verb' : 'none';
+}
+
+const STATE_FIELD_RULE: Rule = {
+  test: { test: (text) => stateEvidence(text) === 'location' },
+  value: (p) => p.personal.state,
+};
+
+// Give state precedence for a standalone state-or-city relocation question.
+// The broader city rule still handles prompts that ask for additional details.
+const STATE_OR_CITY_FIELD_RULE: Rule = {
+  test: {
+    test: (text) => /^(?:(?:which|what) )?state or city(?: (?:are you willing to|would you(?: be willing to)?) relocate to)?[?]?$/.test(normalize(text)),
+  },
+  value: (p) => p.personal.state,
+};
+
+/** Prefer visible labels to attributes; conflicting visible instructions fail closed. */
+export function matchesStateField(visible: string[], attributes: string[]): boolean {
+  const labels = visible.map(stateEvidence);
+  if (labels.includes('verb')) return false;
+  if (labels.includes('location')) return true;
+  const fallback = attributes.map(stateEvidence);
+  return !fallback.includes('verb') && fallback.includes('location');
+}
 
 // Ordered: earlier, more specific rules win.
 // Exported for tests: matchRule() needs a real element, so the rule table is the
@@ -180,11 +279,13 @@ export const RULES: Rule[] = [
   // wish or the employer's address. Two independent cues, since they don't share
   // a determiner the way #230's company/title pair did: a nearby travel verb, or
   // a possessive naming the employer's site rather than "your".
+  STATE_OR_CITY_FIELD_RULE,
   {
     test: /^(?!.*\bcity\b[^.!?]{0,30}\b(?:explore|visit|travel)\b)(?!.*\b(?:our|the company.?s)\s+(?:office|headquarters|location)\b).*\bcity\b/,
     value: (p) => p.personal.city,
   },
-  { test: /\b(state|province|region)\b/, value: (p) => p.personal.state },
+  // Treat "Please state why" as an instruction to provide a written answer.
+  STATE_FIELD_RULE,
   // "What is your favorite country to visit and why?" asks for a travel wish,
   // not a residence. "favorite" is the sole trigger — a plain "What is your
   // country?" carries none of it and must still fill.
@@ -246,7 +347,20 @@ function matchRule(label: string, el: HTMLInputElement | HTMLTextAreaElement): R
   // button. <select> and combobox-style <input> dropdowns are excluded by the
   // caller (applyStandardFills / findOpenQuestions), not here.
   if (el instanceof HTMLTextAreaElement) return undefined;
-  return RULES.find((rule) => rule.test.test(label));
+  const visible = visibleLabelParts(el).map(normalize);
+  return RULES.find((rule) => {
+    if (rule !== STATE_FIELD_RULE && rule !== STATE_OR_CITY_FIELD_RULE) return rule.test.test(label);
+    const attributes = [
+      el.getAttribute('placeholder') ?? '',
+      el.getAttribute('name') ?? '',
+      el.id ?? '',
+      humanizeId(el.getAttribute('data-automation-id') ?? ''),
+      humanizeId(el.getAttribute('data-fkit-id') ?? ''),
+    ];
+    if (rule === STATE_OR_CITY_FIELD_RULE &&
+        !(visible.length ? visible : attributes).some((text) => rule.test.test(text))) return false;
+    return matchesStateField(visible, attributes);
+  });
 }
 
 export interface FillSummary {
