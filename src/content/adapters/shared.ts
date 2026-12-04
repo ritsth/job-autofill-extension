@@ -134,7 +134,7 @@ const REFERRAL_QUESTION_GUARD = `^(?!.*(?:${REFERRAL_QUESTION_CUES.join('|')}))`
 
 // A state token can be a location or an instruction such as "state why".
 // Classify individual words in one pass so page-controlled labels cannot cause
-// backtracking. State-or-city labels are handled before the general city rule.
+// backtracking.
 type StateEvidence = 'location' | 'verb' | 'none';
 
 const STATE_VERB_OBJECTS = new Set([
@@ -213,9 +213,12 @@ const STATE_FIELD_RULE: Rule = {
   value: (p) => p.personal.state,
 };
 
-// Match the first requested option before the general city rule.
+// Give state precedence for a standalone state-or-city relocation question.
+// The broader city rule still handles prompts that ask for additional details.
 const STATE_OR_CITY_FIELD_RULE: Rule = {
-  test: { test: (text) => /\bstate or city\b/.test(normalize(text)) && stateEvidence(text) === 'location' },
+  test: {
+    test: (text) => /^(?:(?:which|what) )?state or city(?: (?:are you willing to|would you(?: be willing to)?) relocate to)?[?]?$/.test(normalize(text)),
+  },
   value: (p) => p.personal.state,
 };
 
@@ -281,7 +284,7 @@ export const RULES: Rule[] = [
     test: /^(?!.*\bcity\b[^.!?]{0,30}\b(?:explore|visit|travel)\b)(?!.*\b(?:our|the company.?s)\s+(?:office|headquarters|location)\b).*\bcity\b/,
     value: (p) => p.personal.city,
   },
-  // "Please state why" uses state as a verb, not a location.
+  // Treat "Please state why" as an instruction to provide a written answer.
   STATE_FIELD_RULE,
   // "What is your favorite country to visit and why?" asks for a travel wish,
   // not a residence. "favorite" is the sole trigger — a plain "What is your

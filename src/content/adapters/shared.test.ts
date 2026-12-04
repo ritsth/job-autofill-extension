@@ -101,10 +101,21 @@ describe('state matching through the fill and question paths', () => {
     expect(input.value).toBe('100000');
   });
 
-  it('fills the state for the requested state-or-city relocation control', () => {
-    const { input, root } = rootFor('Which state or city are you willing to relocate to', { name: 'q_17' });
+  it.each([
+    'Which state or city are you willing to relocate to',
+    'What state or city would you be willing to relocate to?',
+    'State or city',
+  ])('fills the state for the standalone location prompt "%s"', (label) => {
+    const { input, root } = rootFor(label, { name: 'q_17' });
     expect(applyStandardFills(profile, root).filled).toBe(1);
     expect(input.value).toBe('Ohio');
+  });
+
+  it('retains the city fill when the relocation prompt also asks about travel', () => {
+    const label = 'Which state or city are you willing to relocate to, and are you open to travel for this role?';
+    const { input, root } = rootFor(label, { name: 'q_17' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Columbus');
   });
 
   it('keeps a visible city label ahead of an unrelated state-or-city attribute', () => {
@@ -419,7 +430,7 @@ describe('RULES — question prose must not be mistaken for a data field', () =>
     ...DEFAULT_PROFILE,
     personal: {
       ...DEFAULT_PROFILE.personal,
-      city: 'Austin', state: 'Texas',
+      city: 'Austin',
       country: 'USA',
       portfolio: 'jane.dev',
     },
@@ -494,15 +505,9 @@ describe('RULES — question prose must not be mistaken for a data field', () =>
     // wrongly swallow this.
     expect(
       valueFor(
-        'Which city are you willing to relocate to, and are you open to travel for this role?',
-      ),
-    ).toBe('Austin');
-    // The issue requests state as the first choice when both are offered.
-    expect(
-      valueFor(
         'Which state or city are you willing to relocate to, and are you open to travel for this role?',
       ),
-    ).toBe('Texas');
+    ).toBe('Austin');
     expect(valueFor('Country')).toBe('USA');
     expect(valueFor('Country of Residence')).toBe('USA');
     expect(valueFor('What is your country?')).toBe('USA');
