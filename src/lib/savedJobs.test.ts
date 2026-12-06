@@ -295,11 +295,30 @@ describe('addJob — fragment and tracking parameters (#447)', () => {
       `${board}?gh_jid=2&utm_medium=email`,
     ]);
   });
+
+  it('matches a retained query value containing ~ with and without tracking params', async () => {
+    const baseUrl = 'https://example.com/jobs?jobId=eng~123';
+    const trackedUrl = `${baseUrl}&utm_source=email`;
+
+    const first = await addJob({ company: 'Acme', role: 'Engineer', url: baseUrl, text: 'posting' });
+    await addJob({ company: 'Acme', role: 'Engineer', url: trackedUrl, text: 'later capture' });
+
+    const saved = persisted().jobs;
+    expect(saved).toHaveLength(1);
+    expect(saved[0].id).toBe(first.jobs[0].id);
+    expect(saved[0].url).toBe(trackedUrl);
+    expect(saved[0].text).toBe('posting');
+  });
 });
 
 describe('jobUrlKey (#447)', () => {
   it('returns the input when the string does not parse', () => {
     expect(jobUrlKey('not a url')).toBe('not a url');
+  });
+
+  it('serializes query values consistently whether or not tracking params are removed', () => {
+    const baseUrl = 'https://example.com/jobs?jobId=eng~123';
+    expect(jobUrlKey(baseUrl)).toBe(jobUrlKey(`${baseUrl}&utm_source=email`));
   });
 });
 

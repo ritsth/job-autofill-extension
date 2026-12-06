@@ -102,6 +102,7 @@ export function jobUrlKey(url: string): string {
       parsed.searchParams.delete(key);
     }
   }
+  parsed.search = parsed.searchParams.toString();
   return parsed.toString();
 }
 
