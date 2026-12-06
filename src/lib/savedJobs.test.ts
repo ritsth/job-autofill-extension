@@ -309,6 +309,18 @@ describe('addJob — fragment and tracking parameters (#447)', () => {
     expect(saved[0].url).toBe(trackedUrl);
     expect(saved[0].text).toBe('posting');
   });
+
+  it('keeps distinct postings with non-UTF-8 percent-encoded query values separate', async () => {
+    const urlFe = 'https://example.com/jobs?jobId=%FE';
+    const urlFf = 'https://example.com/jobs?jobId=%FF';
+
+    await addJob({ company: 'Acme', role: 'Engineer', url: urlFe, text: 'first posting' });
+    await addJob({ company: 'Acme', role: 'Engineer', url: urlFf, text: 'second posting' });
+
+    const saved = persisted().jobs;
+    expect(saved).toHaveLength(2);
+    expect(saved.map((job) => job.url).sort()).toEqual([urlFe, urlFf]);
+  });
 });
 
 describe('jobUrlKey (#447)', () => {
@@ -319,6 +331,27 @@ describe('jobUrlKey (#447)', () => {
   it('serializes query values consistently whether or not tracking params are removed', () => {
     const baseUrl = 'https://example.com/jobs?jobId=eng~123';
     expect(jobUrlKey(baseUrl)).toBe(jobUrlKey(`${baseUrl}&utm_source=email`));
+    expect(jobUrlKey(`${baseUrl}&utm_source=email`)).toBe(baseUrl);
+
+    const encodedSpaceUrl = 'https://example.com/jobs?q=a%20b';
+    expect(jobUrlKey(encodedSpaceUrl)).toBe(jobUrlKey(`${encodedSpaceUrl}&utm_x=1`));
+    expect(jobUrlKey(`${encodedSpaceUrl}&utm_x=1`)).toBe(encodedSpaceUrl);
+  });
+
+  it('preserves raw encoding of retained query pairs including invalid UTF-8 bytes', () => {
+    expect(jobUrlKey('https://example.com/jobs?jobId=%FE')).toBe(
+      'https://example.com/jobs?jobId=%FE',
+    );
+    expect(jobUrlKey('https://example.com/jobs?jobId=%FF')).toBe(
+      'https://example.com/jobs?jobId=%FF',
+    );
+    expect(jobUrlKey('https://example.com/jobs?jobId=%FE&utm_source=email')).toBe(
+      'https://example.com/jobs?jobId=%FE',
+    );
+    expect(jobUrlKey('https://example.com/jobs?%75tm_source=email&gh_jid=1')).toBe(
+      'https://example.com/jobs?gh_jid=1',
+    );
+    expect(jobUrlKey('https://example.com/jobs?')).toBe('https://example.com/jobs');
   });
 });
 

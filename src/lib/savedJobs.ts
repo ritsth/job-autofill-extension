@@ -97,12 +97,19 @@ export function jobUrlKey(url: string): string {
     return url;
   }
   parsed.hash = '';
-  for (const key of [...parsed.searchParams.keys()]) {
-    if (key === 'gh_src' || key.startsWith('utm_')) {
-      parsed.searchParams.delete(key);
-    }
+  const rawQuery = parsed.search.slice(1);
+  if (rawQuery.length === 0) {
+    parsed.search = '';
+    return parsed.toString();
   }
-  parsed.search = parsed.searchParams.toString();
+  const retained = rawQuery.split('&').filter((pair) => {
+    if (pair === '') return false;
+    const eq = pair.indexOf('=');
+    const rawKey = eq === -1 ? pair : pair.slice(0, eq);
+    const key = new URLSearchParams(`${rawKey}=`).keys().next().value ?? '';
+    return key !== 'gh_src' && !key.startsWith('utm_');
+  });
+  parsed.search = retained.length > 0 ? `?${retained.join('&')}` : '';
   return parsed.toString();
 }
 
