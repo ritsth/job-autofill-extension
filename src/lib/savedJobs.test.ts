@@ -321,6 +321,18 @@ describe('addJob — fragment and tracking parameters (#447)', () => {
     expect(saved).toHaveLength(2);
     expect(saved.map((job) => job.url).sort()).toEqual([urlFe, urlFf]);
   });
+
+  it('keeps postings distinct when a literal leading ? precedes gh_src in a param name', async () => {
+    const urlOne = 'https://example.com/jobs?jobId=42&?gh_src=one';
+    const urlTwo = 'https://example.com/jobs?jobId=42&?gh_src=two';
+
+    await addJob({ company: 'Acme', role: 'Engineer', url: urlOne, text: 'first posting' });
+    await addJob({ company: 'Acme', role: 'Engineer', url: urlTwo, text: 'second posting' });
+
+    const saved = persisted().jobs;
+    expect(saved).toHaveLength(2);
+    expect(saved.map((job) => job.url).sort()).toEqual([urlOne, urlTwo]);
+  });
 });
 
 describe('jobUrlKey (#447)', () => {
@@ -352,6 +364,18 @@ describe('jobUrlKey (#447)', () => {
       'https://example.com/jobs?gh_jid=1',
     );
     expect(jobUrlKey('https://example.com/jobs?')).toBe('https://example.com/jobs');
+  });
+
+  it('preserves a literal leading ? in parameter names while removing ordinary gh_src', () => {
+    expect(jobUrlKey('https://example.com/jobs?jobId=42&?gh_src=one')).toBe(
+      'https://example.com/jobs?jobId=42&?gh_src=one',
+    );
+    expect(jobUrlKey('https://example.com/jobs?jobId=42&?gh_src=one&gh_src=abc')).toBe(
+      'https://example.com/jobs?jobId=42&?gh_src=one',
+    );
+    expect(jobUrlKey('https://example.com/jobs??utm_source=keep&utm_source=drop')).toBe(
+      'https://example.com/jobs??utm_source=keep',
+    );
   });
 });
 

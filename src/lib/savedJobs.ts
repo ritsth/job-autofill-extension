@@ -106,7 +106,7 @@ export function jobUrlKey(url: string): string {
     if (pair === '') return false;
     const eq = pair.indexOf('=');
     const rawKey = eq === -1 ? pair : pair.slice(0, eq);
-    const key = new URLSearchParams(`${rawKey}=`).keys().next().value ?? '';
+    const key = new URLSearchParams(`&${rawKey}=`).keys().next().value ?? '';
     return key !== 'gh_src' && !key.startsWith('utm_');
   });
   parsed.search = retained.length > 0 ? `?${retained.join('&')}` : '';
