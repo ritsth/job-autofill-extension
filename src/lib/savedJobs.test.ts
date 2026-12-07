@@ -5,6 +5,7 @@ import {
   getActiveJob,
   getSavedJobs,
   isJobTextTruncated,
+  jobUrlKey,
   MAX_JOBS,
   MAX_TEXT,
   onSavedJobsChanged,
@@ -221,6 +222,160 @@ describe('addJob — duplicate URL', () => {
     expect(result.jobs[0].id).toBe('duplicate');
     expect(result.evicted).toEqual([]);
     expect(result.jobs.some((saved) => saved.id === 'old-0')).toBe(true);
+  });
+});
+
+describe('addJob — fragment and tracking parameters (#447)', () => {
+  const board = 'https://job-boards.greenhouse.io/acme/jobs/123';
+
+  it('saves the #app and tracking variants as one job', async () => {
+    const urls = [
+      board,
+      `${board}#app`,
+      `${board}?gh_src=abc&utm_source=linkedin`,
+    ];
+    let firstId = '';
+    for (const url of urls) {
+      const result = await addJob({ company: 'Acme', role: 'Engineer', url, text: 'posting' });
+      firstId ||= result.jobs[0].id;
+    }
+
+    const saved = persisted().jobs;
+    expect(saved).toHaveLength(1);
+    expect(saved[0].id).toBe(firstId);
+    // Comparison uses the key. Storage keeps the full URL from the last capture.
+    expect(saved[0].url).toBe(`${board}?gh_src=abc&utm_source=linkedin`);
+  });
+
+  it('keeps different gh_jid values as two jobs', async () => {
+    await addJob({
+      company: 'Acme',
+      role: 'Engineer',
+      url: `${board}?gh_jid=1`,
+      text: 'one',
+    });
+    await addJob({
+      company: 'Acme',
+      role: 'Engineer',
+      url: `${board}?gh_jid=2`,
+      text: 'two',
+    });
+
+    expect(persisted().jobs).toHaveLength(2);
+    expect(persisted().jobs.map((saved) => saved.url).sort()).toEqual([
+      `${board}?gh_jid=1`,
+      `${board}?gh_jid=2`,
+    ]);
+  });
+
+  it('drops utm_* and gh_src but still stores the captured gh_jid URL', async () => {
+    await addJob({
+      company: 'Acme',
+      role: 'Engineer',
+      url: `${board}?gh_jid=1&utm_source=linkedin&gh_src=abc#app`,
+      text: 'one',
+    });
+    await addJob({
+      company: 'Acme',
+      role: 'Engineer',
+      url: `${board}?gh_jid=1`,
+      text: 'again',
+    });
+    await addJob({
+      company: 'Acme',
+      role: 'Engineer',
+      url: `${board}?gh_jid=2&utm_medium=email`,
+      text: 'two',
+    });
+
+    const saved = persisted().jobs;
+    expect(saved).toHaveLength(2);
+    expect(saved.map((job) => job.url).sort()).toEqual([
+      `${board}?gh_jid=1`,
+      `${board}?gh_jid=2&utm_medium=email`,
+    ]);
+  });
+
+  it('matches a retained query value containing ~ with and without tracking params', async () => {
+    const baseUrl = 'https://example.com/jobs?jobId=eng~123';
+    const trackedUrl = `${baseUrl}&utm_source=email`;
+
+    const first = await addJob({ company: 'Acme', role: 'Engineer', url: baseUrl, text: 'posting' });
+    await addJob({ company: 'Acme', role: 'Engineer', url: trackedUrl, text: 'later capture' });
+
+    const saved = persisted().jobs;
+    expect(saved).toHaveLength(1);
+    expect(saved[0].id).toBe(first.jobs[0].id);
+    expect(saved[0].url).toBe(trackedUrl);
+    expect(saved[0].text).toBe('posting');
+  });
+
+  it('keeps distinct postings with non-UTF-8 percent-encoded query values separate', async () => {
+    const urlFe = 'https://example.com/jobs?jobId=%FE';
+    const urlFf = 'https://example.com/jobs?jobId=%FF';
+
+    await addJob({ company: 'Acme', role: 'Engineer', url: urlFe, text: 'first posting' });
+    await addJob({ company: 'Acme', role: 'Engineer', url: urlFf, text: 'second posting' });
+
+    const saved = persisted().jobs;
+    expect(saved).toHaveLength(2);
+    expect(saved.map((job) => job.url).sort()).toEqual([urlFe, urlFf]);
+  });
+
+  it('keeps postings distinct when a literal leading ? precedes gh_src in a param name', async () => {
+    const urlOne = 'https://example.com/jobs?jobId=42&?gh_src=one';
+    const urlTwo = 'https://example.com/jobs?jobId=42&?gh_src=two';
+
+    await addJob({ company: 'Acme', role: 'Engineer', url: urlOne, text: 'first posting' });
+    await addJob({ company: 'Acme', role: 'Engineer', url: urlTwo, text: 'second posting' });
+
+    const saved = persisted().jobs;
+    expect(saved).toHaveLength(2);
+    expect(saved.map((job) => job.url).sort()).toEqual([urlOne, urlTwo]);
+  });
+});
+
+describe('jobUrlKey (#447)', () => {
+  it('returns the input when the string does not parse', () => {
+    expect(jobUrlKey('not a url')).toBe('not a url');
+  });
+
+  it('serializes query values consistently whether or not tracking params are removed', () => {
+    const baseUrl = 'https://example.com/jobs?jobId=eng~123';
+    expect(jobUrlKey(baseUrl)).toBe(jobUrlKey(`${baseUrl}&utm_source=email`));
+    expect(jobUrlKey(`${baseUrl}&utm_source=email`)).toBe(baseUrl);
+
+    const encodedSpaceUrl = 'https://example.com/jobs?q=a%20b';
+    expect(jobUrlKey(encodedSpaceUrl)).toBe(jobUrlKey(`${encodedSpaceUrl}&utm_x=1`));
+    expect(jobUrlKey(`${encodedSpaceUrl}&utm_x=1`)).toBe(encodedSpaceUrl);
+  });
+
+  it('preserves raw encoding of retained query pairs including invalid UTF-8 bytes', () => {
+    expect(jobUrlKey('https://example.com/jobs?jobId=%FE')).toBe(
+      'https://example.com/jobs?jobId=%FE',
+    );
+    expect(jobUrlKey('https://example.com/jobs?jobId=%FF')).toBe(
+      'https://example.com/jobs?jobId=%FF',
+    );
+    expect(jobUrlKey('https://example.com/jobs?jobId=%FE&utm_source=email')).toBe(
+      'https://example.com/jobs?jobId=%FE',
+    );
+    expect(jobUrlKey('https://example.com/jobs?%75tm_source=email&gh_jid=1')).toBe(
+      'https://example.com/jobs?gh_jid=1',
+    );
+    expect(jobUrlKey('https://example.com/jobs?')).toBe('https://example.com/jobs');
+  });
+
+  it('preserves a literal leading ? in parameter names while removing ordinary gh_src', () => {
+    expect(jobUrlKey('https://example.com/jobs?jobId=42&?gh_src=one')).toBe(
+      'https://example.com/jobs?jobId=42&?gh_src=one',
+    );
+    expect(jobUrlKey('https://example.com/jobs?jobId=42&?gh_src=one&gh_src=abc')).toBe(
+      'https://example.com/jobs?jobId=42&?gh_src=one',
+    );
+    expect(jobUrlKey('https://example.com/jobs??utm_source=keep&utm_source=drop')).toBe(
+      'https://example.com/jobs??utm_source=keep',
+    );
   });
 });
 
