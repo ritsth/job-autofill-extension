@@ -65,6 +65,9 @@ describe('state matching through the fill and question paths', () => {
     'Please also state why you want to join',
     'State a reason for leaving',
     'State the year you graduated',
+    'State which languages you speak',
+    'State which responsibilities you held in your state',
+    'State (your reason for leaving)',
     'State where you heard about us',
     'State if you are willing to relocate',
     'State what you think about the state of the job market',
@@ -83,6 +86,9 @@ describe('state matching through the fill and question paths', () => {
   it.each([
     'Please state what state you live in',
     'State what state of residence applies',
+    'State which state you live in',
+    'State (your current location)',
+    'State (home residence) *',
     'State what province you live in',
     'State what your state of residence is',
     'Please state your resident state',
@@ -103,6 +109,7 @@ describe('state matching through the fill and question paths', () => {
 
   it.each([
     'Which state or city are you willing to relocate to',
+    'Which state or city are you willing to relocate to? *',
     'What state or city would you be willing to relocate to?',
     'State or city',
   ])('fills the state for the standalone location prompt "%s"', (label) => {

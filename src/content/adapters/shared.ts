@@ -138,13 +138,17 @@ const REFERRAL_QUESTION_GUARD = `^(?!.*(?:${REFERRAL_QUESTION_CUES.join('|')}))`
 type StateEvidence = 'location' | 'verb' | 'none';
 
 const STATE_VERB_OBJECTS = new Set([
-  'why', 'how', 'what', 'where', 'whether', 'your', 'a', 'an', 'reason', 'reasons',
+  'why', 'how', 'what', 'which', 'where', 'whether', 'your', 'a', 'an', 'reason', 'reasons',
   'expected', 'desired', 'notice', 'below', 'any', 'briefly', 'clearly',
 ]);
 const STATE_VERB_PREFIXES = new Set(['please', 'kindly', 'briefly', 'clearly', 'also']);
+const STATE_LOCATION_QUALIFIER =
+  /^state\s*\(\s*(?:your\s+)?(?:(?:current|home)\s+)?(?:location|residence)\s*\)\s*\*?$/;
 
 function stateEvidence(text: string): StateEvidence {
-  const words = normalize(text).match(/\b[a-z0-9_]+\b/g) ?? [];
+  const normalized = normalize(text);
+  if (STATE_LOCATION_QUALIFIER.test(normalized)) return 'location';
+  const words = normalized.match(/\b[a-z0-9_]+\b/g) ?? [];
   let foundLocation = false;
   let foundVerb = false;
   let explanation = false;
@@ -175,7 +179,8 @@ function stateEvidence(text: string): StateEvidence {
     const codeHelp = next === 'the' && following === 'two' &&
       afterFollowing === 'letter' && words[i + 4] === 'code';
     const theInstruction = next === 'the' && !codeHelp;
-    const whatLocation = next === 'what' && (
+    const whichOrWhat = next === 'which' || next === 'what';
+    const requestedLocation = whichOrWhat && (
       (following === 'state' && (afterFollowing !== 'of' || words[i + 4] === 'residence')) ||
       following === 'province' || following === 'region' ||
       (following === 'your' && afterFollowing === 'state' &&
@@ -192,7 +197,7 @@ function stateEvidence(text: string): StateEvidence {
       // An explanation about a location is not a request for that location.
       const explanationWord = (value: string | undefined) =>
         value === 'why' || value === 'how' || value === 'reason' || value === 'reasons';
-      if (explanationWord(next) || (next === 'what' && !whatLocation) ||
+      if (explanationWord(next) || (whichOrWhat && !requestedLocation) ||
           ((next === 'your' || next === 'a' || next === 'the' || next === 'briefly' ||
             next === 'clearly') && explanationWord(following)) ||
           (next === 'if' && !ifLocation) ||
@@ -217,7 +222,7 @@ const STATE_FIELD_RULE: Rule = {
 // The broader city rule still handles prompts that ask for additional details.
 const STATE_OR_CITY_FIELD_RULE: Rule = {
   test: {
-    test: (text) => /^(?:(?:which|what) )?state or city(?: (?:are you willing to|would you(?: be willing to)?) relocate to)?[?]?$/.test(normalize(text)),
+    test: (text) => /^(?:(?:which|what) )?state or city(?: (?:are you willing to|would you(?: be willing to)?) relocate to)?\??(?:\s*\*)?$/.test(normalize(text)),
   },
   value: (p) => p.personal.state,
 };
