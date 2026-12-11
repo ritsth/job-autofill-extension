@@ -60,10 +60,11 @@ function visibleLabelParts(el: FillableField): string[] {
 
   const labelledby = el.getAttribute('aria-labelledby');
   if (labelledby) {
-    for (const id of labelledby.split(/\s+/)) {
-      const ref = document.getElementById(id);
-      if (ref?.textContent) parts.push(ref.textContent);
-    }
+    const label = labelledby.split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent)
+      .filter(Boolean)
+      .join(' ');
+    if (label) parts.push(label);
   }
 
   const aria = el.getAttribute('aria-label');
@@ -180,8 +181,12 @@ function stateEvidence(text: string): StateEvidence {
       afterFollowing === 'letter' && words[i + 4] === 'code';
     const theInstruction = next === 'the' && !codeHelp;
     const whichOrWhat = next === 'which' || next === 'what';
+    let requestedState = i + 2;
+    if (following === 'us') requestedState += 1;
+    else if (following === 'u' && afterFollowing === 's') requestedState += 2;
     const requestedLocation = whichOrWhat && (
-      (following === 'state' && (afterFollowing !== 'of' || words[i + 4] === 'residence')) ||
+      (words[requestedState] === 'state' &&
+        (words[requestedState + 1] !== 'of' || words[requestedState + 2] === 'residence')) ||
       following === 'province' || following === 'region' ||
       (following === 'your' && afterFollowing === 'state' &&
         words[i + 4] === 'of' && words[i + 5] === 'residence')

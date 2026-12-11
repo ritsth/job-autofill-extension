@@ -46,11 +46,18 @@ describe('state matching through the fill and question paths', () => {
     preferences: { ...DEFAULT_PROFILE.preferences, salaryExpectation: '100000' },
   };
 
-  function rootFor(label: string, attributes: Record<string, string>) {
+  function rootFor(
+    label: string,
+    attributes: Record<string, string>,
+    referencedLabels: Record<string, string> = {},
+  ) {
     vi.stubGlobal('HTMLInputElement', FakeInput);
     vi.stubGlobal('HTMLTextAreaElement', class FakeTextarea {});
     vi.stubGlobal('ShadowRoot', class FakeShadowRoot {});
-    vi.stubGlobal('document', { getElementById: () => null, querySelector: () => null });
+    vi.stubGlobal('document', {
+      getElementById: (id: string) => referencedLabels[id] ? { textContent: referencedLabels[id] } : null,
+      querySelector: () => null,
+    });
     const input = new FakeInput(label, attributes);
     const root = { querySelectorAll: () => [input] } as unknown as ParentNode;
     return { input, root };
@@ -87,6 +94,8 @@ describe('state matching through the fill and question paths', () => {
     'Please state what state you live in',
     'State what state of residence applies',
     'State which state you live in',
+    'State which US state you live in',
+    'State which U.S. state you live in',
     'State (your current location)',
     'State (home residence) *',
     'State what province you live in',
@@ -99,6 +108,23 @@ describe('state matching through the fill and question paths', () => {
     const { input, root } = rootFor(label, { name: 'q_17' });
     expect(applyStandardFills(profile, root).filled).toBe(1);
     expect(input.value).toBe('Ohio');
+  });
+
+  it('fills a location prompt split across ordered aria-labelledby elements', () => {
+    const { input, root } = rootFor('', { 'aria-labelledby': 'intro location' }, {
+      intro: 'State which',
+      location: 'state you live in',
+    });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Ohio');
+  });
+
+  it('still rejects conflicting instructions from independent visible labels', () => {
+    const { input, root } = rootFor('State why you want this job', { 'aria-labelledby': 'location' }, {
+      location: 'State of residence',
+    });
+    expect(applyStandardFills(profile, root).filled).toBe(0);
+    expect(input.value).toBe('');
   });
 
   it('review regression: leaves a salary request to the salary rule', () => {
