@@ -1,12 +1,264 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
+  applyStandardFills,
+  findOpenQuestions,
   isComboboxLike,
   looksLikeQuestion,
+  matchesStateField,
   needsReplaceConfirm,
   normalize,
   RULES,
 } from './shared';
 import { DEFAULT_PROFILE, type Profile } from '../../lib/profile';
+
+describe('state matching through the fill and question paths', () => {
+  class FakeInput {
+    readonly id = '';
+    readonly type = 'text';
+    readonly disabled = false;
+    readonly readOnly = false;
+    readonly offsetParent = {};
+    readonly parentElement = null;
+    private currentValue = '';
+
+    constructor(readonly label: string, readonly attributes: Record<string, string>) {}
+    get value(): string { return this.currentValue; }
+    set value(value: string) { this.currentValue = value; }
+    getAttribute(name: string): string | null { return this.attributes[name] ?? null; }
+    getAttributeNames(): string[] { return Object.keys(this.attributes); }
+    getClientRects(): unknown[] { return [{}]; }
+    matches(): boolean { return false; }
+    getRootNode(): object { return {}; }
+    closest(selector: string): { textContent: string } | null {
+      return selector === 'label' ? { textContent: this.label } : null;
+    }
+    dispatchEvent(): boolean { return true; }
+  }
+
+  const profile: Profile = {
+    ...DEFAULT_PROFILE,
+    personal: {
+      ...DEFAULT_PROFILE.personal,
+      firstName: 'Ada', lastName: 'Lovelace', city: 'Columbus', state: 'Ohio',
+      email: 'ada@example.test', phone: '555-0100', linkedin: 'linkedin.example/ada',
+    },
+    workHistory: [{ company: 'Acme', title: 'Engineer', startDate: '', endDate: '', description: '' }],
+    preferences: { ...DEFAULT_PROFILE.preferences, salaryExpectation: '100000' },
+  };
+
+  function rootFor(
+    label: string,
+    attributes: Record<string, string>,
+    referencedLabels: Record<string, string> = {},
+  ) {
+    vi.stubGlobal('HTMLInputElement', FakeInput);
+    vi.stubGlobal('HTMLTextAreaElement', class FakeTextarea {});
+    vi.stubGlobal('ShadowRoot', class FakeShadowRoot {});
+    vi.stubGlobal('document', {
+      getElementById: (id: string) => referencedLabels[id] ? { textContent: referencedLabels[id] } : null,
+      querySelector: () => null,
+    });
+    const input = new FakeInput(label, attributes);
+    const root = { querySelectorAll: () => [input] } as unknown as ParentNode;
+    return { input, root };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    'If yes, please state why',
+    'Other (please state)',
+    'Why are you leaving? Please state your reason',
+    'Please also state why you want to join',
+    'State a reason for leaving',
+    'State the year you graduated',
+    'State which languages you speak',
+    'State which responsibilities you held in your state',
+    'State (your reason for leaving)',
+    'State where you heard about us',
+    'State if you are willing to relocate',
+    'State what you think about the state of the job market',
+    'State what your state of mind is',
+    'State what state of mind you are in',
+    'Please state what you know about your region',
+  ])('review regression: does not fill a state for the verb in "%s"', (label) => {
+    const { input, root } = rootFor(label, { name: 'state' });
+    expect(applyStandardFills(profile, root).filled).toBe(0);
+    expect(input.value).toBe('');
+    if (looksLikeQuestion(normalize(label))) {
+      expect(findOpenQuestions(root).map((question) => question.label)).toEqual([normalize(label)]);
+    }
+  });
+
+  it.each([
+    'Please state what state you live in',
+    'State what state of residence applies',
+    'State which state you live in',
+    'State which US state you live in',
+    'State which U.S. state you live in',
+    'State (your current location)',
+    'State (home residence) *',
+    'State what province you live in',
+    'State what your state of residence is',
+    'Please state your resident state',
+    'State your primary state of residence',
+    'State your preferred region',
+    'State Why we ask: taxes',
+  ])('review regression: fills a genuine location label "%s"', (label) => {
+    const { input, root } = rootFor(label, { name: 'q_17' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Ohio');
+  });
+
+  it('fills a location prompt split across ordered aria-labelledby elements', () => {
+    const { input, root } = rootFor('', { 'aria-labelledby': 'intro location' }, {
+      intro: 'State which',
+      location: 'state you live in',
+    });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Ohio');
+  });
+
+  it('still rejects conflicting instructions from independent visible labels', () => {
+    const { input, root } = rootFor('State why you want this job', { 'aria-labelledby': 'location' }, {
+      location: 'State of residence',
+    });
+    expect(applyStandardFills(profile, root).filled).toBe(0);
+    expect(input.value).toBe('');
+  });
+
+  it('review regression: leaves a salary request to the salary rule', () => {
+    const { input, root } = rootFor('Please state desired salary', { name: 'q_17' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('100000');
+  });
+
+  it.each([
+    'Which state or city are you willing to relocate to',
+    'Which state or city are you willing to relocate to? *',
+    'What state or city would you be willing to relocate to?',
+    'State or city',
+  ])('fills the state for the standalone location prompt "%s"', (label) => {
+    const { input, root } = rootFor(label, { name: 'q_17' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Ohio');
+  });
+
+  it('retains the city fill when the relocation prompt also asks about travel', () => {
+    const label = 'Which state or city are you willing to relocate to, and are you open to travel for this role?';
+    const { input, root } = rootFor(label, { name: 'q_17' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Columbus');
+  });
+
+  it('keeps a visible city label ahead of an unrelated state-or-city attribute', () => {
+    const { input, root } = rootFor('City', { name: 'state or city' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Columbus');
+  });
+
+  it('uses the state attribute for a generic subdivision label', () => {
+    const { input, root } = rootFor('Geographic subdivision', { name: 'state' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Ohio');
+  });
+
+  it('handles long page-controlled state text without pathological backtracking', () => {
+    const started = performance.now();
+    for (const value of ['.'.repeat(40000), '1'.repeat(40000), '*'.repeat(40000),
+      'state why '.repeat(10000)]) {
+      expect(matchesStateField([], [value])).toBe(false);
+    }
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it('fills a state label even when its placeholder is a sentence', () => {
+    const { input, root } = rootFor('State', { placeholder: 'Your selection' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Ohio');
+    expect(findOpenQuestions(root)).toEqual([]);
+  });
+
+  it.each(['State The two-letter code', 'State if in US', 'State if you live in the US',
+    'State, when applicable', 'Please state your home state',
+    'Please state your current state of residence', 'State your US state',
+    'State your home province'])(
+    'still fills the location label "%s"',
+    (label) => {
+      const { input, root } = rootFor(label, { name: 'q_17' });
+      expect(applyStandardFills(profile, root).filled).toBe(1);
+      expect(input.value).toBe('Ohio');
+    },
+  );
+
+  it.each([
+    'Please state why you want to join us',
+    'State your expected start date',
+    'Briefly state your reason for leaving',
+    'Please, state why you want to work in this region',
+    'Please state why you want to leave your current state',
+    'Briefly state the current state of your job search',
+    'State clearly why you want to join us',
+    'State in a few words why you left',
+    'State, in your own words, why you want this job',
+    'State: why do you want to join us?',
+    'State, briefly, why you left',
+    'State in one sentence why you want this job',
+    'Please state the reason you are leaving',
+    'State what interests you about us',
+    'Could you state why you want to join us?',
+    'In your own words, state why you left',
+    '* Please state why you want to join',
+  ])('leaves the verb prompt "%s" as an open question', (label) => {
+    const { input, root } = rootFor(label, { name: 'state' });
+    expect(applyStandardFills(profile, root).filled).toBe(0);
+    expect(input.value).toBe('');
+    expect(findOpenQuestions(root).map((question) => question.label)).toEqual([normalize(label)]);
+  });
+
+  it.each([
+    ['Please state your city', 'Columbus'],
+    ['State your first name', 'Ada'],
+    ['State your full name', 'Ada Lovelace'],
+    ['Please state your email address', 'ada@example.test'],
+    ['State your phone number', '555-0100'],
+    ['Please state your LinkedIn URL', 'linkedin.example/ada'],
+    ['State your province', 'Ohio'],
+    ['Please state your region', 'Ohio'],
+    ['State if outside Canada', 'Ohio'],
+    ['State if US resident', 'Ohio'],
+    ['State if US', 'Ohio'],
+    ['State if you are in the US', 'Ohio'],
+    ['State, if not in the US write N/A', 'Ohio'],
+    ['Which state, if any, are you licensed in?', 'Ohio'],
+    ['Email (state if different)', 'ada@example.test'],
+    ['Phone number (state if mobile or home)', '555-0100'],
+    ['City (state if different from above)', 'Columbus'],
+    ['State expected salary range please', '100000'],
+  ])('fills the specific field "%s"', (label, expected) => {
+    const { input, root } = rootFor(label, { name: 'q_17' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe(expected);
+  });
+
+  it('does not let a state name override an open-ended placeholder', () => {
+    const { input, root } = rootFor('', { placeholder: 'Please state why you want to join', name: 'state' });
+    expect(applyStandardFills(profile, root).filled).toBe(0);
+    expect(input.value).toBe('');
+  });
+
+  it('does not fill a verb placeholder when another visible label exists', () => {
+    const { input, root } = rootFor('Reason for leaving', { placeholder: 'Briefly state your reason', name: 'q_17' });
+    expect(applyStandardFills(profile, root).filled).toBe(0);
+    expect(input.value).toBe('');
+  });
+
+  it('still fills an explicitly requested state of residence', () => {
+    const { input, root } = rootFor('Please state your state of residence', { name: 'state' });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Ohio');
+  });
+});
 
 describe('normalize — label text canonicalisation', () => {
   it('lowercases and otherwise leaves a whitespace-free string alone', () => {
@@ -468,6 +720,72 @@ describe('RULES — the remaining field rules, against realistic concatenated la
     expect(valueFor('City city candidate[city]')).toBe('Granville');
     expect(valueFor('State state candidate[state]')).toBe('Ohio');
     expect(valueFor('Country country')).toBe('USA');
+  });
+
+  it.each([
+    'Please state why you want to join us',
+    'State your expected start date',
+    'Briefly state your reason for leaving',
+    'Clearly state whether you can relocate',
+    'State if you can travel',
+    'State if willing to relocate',
+    'State briefly why you left',
+    'State when you can start',
+    'State reasons for leaving',
+    'State notice period',
+    'State below why you want to join',
+    'Please state reason for leaving',
+    'Briefly state reason for leaving',
+    'Clearly state reason for leaving',
+    'State your answer in one sentence',
+  ])('does not fill a location for the verb in "%s"', (label) => {
+    expect(matchesStateField([label], [])).toBe(false);
+  });
+
+  it.each([
+    'Please state why you want to join us',
+    'State your expected start date',
+    'Briefly state your reason for leaving',
+    'State what interests you about us',
+  ])('does not match the state rule in the public rule table for "%s"', (label) => {
+    expect(valueFor(label)).toBeUndefined();
+  });
+
+  it.each([
+    'State',
+    'State / Province',
+    'State of residence',
+    'Please state your state of residence',
+    'What state do you live in?',
+    'State if applicable q_17',
+    'State if in US',
+    'State if you live in the US',
+    'State The two-letter code',
+    'Home state if in US q_17',
+    'Home state if you live in the US q_17',
+    'Province',
+    'Region',
+    'State state candidate[state]',
+  ])('still fills a location for "%s"', (label) => {
+    expect(valueFor(label)).toBe('Ohio');
+  });
+
+  it('keeps visible state labels separate from placeholder and identifier text', () => {
+    expect(matchesStateField(['State'], ['Your selection', 'applicant_state'])).toBe(true);
+    expect(matchesStateField(['State'], ['If you live outside the US, leave blank', 'q_17'])).toBe(true);
+    expect(matchesStateField(['State'], ['Your answer', 'q_17'])).toBe(true);
+    expect(matchesStateField(['State your answer in one sentence'], ['applicant_state'])).toBe(false);
+    expect(matchesStateField(['Please state why you want to join'], ['state'])).toBe(false);
+    expect(matchesStateField([], ['state'])).toBe(true);
+  });
+
+  it('still fills the city when state is used as a verb', () => {
+    expect(valueFor('Please state your city')).toBe('Granville');
+  });
+
+  it('prefers state for a state-or-city label while retaining city-first for the reverse order', () => {
+    expect(valueFor('Which state or city are you willing to relocate to')).toBe('Ohio');
+    expect(valueFor('Which city or state are you willing to relocate to')).toBe('Granville');
   });
 
   it('resolves salary and the current-job rules', () => {
