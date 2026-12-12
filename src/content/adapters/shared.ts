@@ -60,11 +60,18 @@ function visibleLabelParts(el: FillableField): string[] {
 
   const labelledby = el.getAttribute('aria-labelledby');
   if (labelledby) {
-    const label = labelledby.split(/\s+/)
+    const references = labelledby.split(/\s+/)
       .map((id) => document.getElementById(id)?.textContent)
-      .filter(Boolean)
-      .join(' ');
-    if (label) parts.push(label);
+      .filter((text): text is string => !!text?.trim());
+    // Separate a heading from its location hint, but keep split instructions
+    // ("State" + "why …" or "State which" + "state you live in") together.
+    const hint = references.slice(1).join(' ');
+    if (hint && /^state\s*\*?$/i.test(references[0].trim()) &&
+        STATE_LOCATION_QUALIFIER.test(`state (${normalize(hint)})`)) {
+      parts.push(references[0], hint);
+    } else if (references.length) {
+      parts.push(references.join(' '));
+    }
   }
 
   const aria = el.getAttribute('aria-label');
@@ -166,6 +173,9 @@ function stateEvidence(text: string): StateEvidence {
     const next = words[i + 1];
     const following = words[i + 2];
     const afterFollowing = words[i + 3];
+    // In "Please state your state of mind", the noun must not undo the
+    // instruction. The explicit request for a state of residence still fills.
+    if (foundVerb && next === 'of' && following !== 'residence') return 'verb';
     const ifLocation = next === 'if' && (
       following === 'in' || following === 'outside' || following === 'applicable' ||
       following === 'any' || following === 'us' || following === 'canada' ||

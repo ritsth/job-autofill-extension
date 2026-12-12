@@ -119,6 +119,38 @@ describe('state matching through the fill and question paths', () => {
     expect(input.value).toBe('Ohio');
   });
 
+  it.each(['state of mind', 'state of health', 'state of the job market'])(
+    'keeps a split written-answer prompt about %s open even with a state attribute', (subject) => {
+      const { input, root } = rootFor('', { name: 'state', 'aria-labelledby': 'intro subject' }, {
+        intro: 'Please state your',
+        subject,
+      });
+      expect(applyStandardFills(profile, root).filled).toBe(0);
+      expect(input.value).toBe('');
+      expect(findOpenQuestions(root).map((q) => q.label)).toEqual(['please state your ' + subject]);
+    },
+  );
+
+  it.each([
+    ['State', 'Your current location'],
+    ['State *', 'Your home residence'],
+    ['Please state your', 'state of residence'],
+  ])('fills the split location label "%s" + "%s"', (heading, detail) => {
+    const { input, root } = rootFor('', { 'aria-labelledby': 'heading detail' }, { heading, detail });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Ohio');
+  });
+
+  it('keeps a split instruction starting with a standalone "State" manual', () => {
+    const { input, root } = rootFor('', { name: 'state', 'aria-labelledby': 'start rest' }, {
+      start: 'State',
+      rest: 'why you want this job',
+    });
+    expect(applyStandardFills(profile, root).filled).toBe(0);
+    expect(input.value).toBe('');
+    expect(findOpenQuestions(root).map((q) => q.label)).toEqual(['state why you want this job']);
+  });
+
   it('still rejects conflicting instructions from independent visible labels', () => {
     const { input, root } = rootFor('State why you want this job', { 'aria-labelledby': 'location' }, {
       location: 'State of residence',
