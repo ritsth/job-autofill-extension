@@ -151,7 +151,12 @@ const STATE_VERB_OBJECTS = new Set([
 ]);
 const STATE_VERB_PREFIXES = new Set(['please', 'kindly', 'briefly', 'clearly', 'also']);
 const STATE_LOCATION_QUALIFIER =
-  /^state\s*\(\s*(?:your\s+)?(?:(?:current|home)\s+)?(?:location|residence)\s*\)\s*\*?$/;
+  /^state\s*\(\s*(?:your\s+)?(?:(?:current|home|permanent|primary|legal)\s+)?(?:location|residence)\s*\)\s*\*?$/;
+
+function isResidence(words: readonly string[], start: number): boolean {
+  return words[start] === 'residence' ||
+    (words[start + 1] === 'residence' && /^(?:current|home|permanent|primary|legal)$/.test(words[start]));
+}
 
 function stateEvidence(text: string): StateEvidence {
   const normalized = normalize(text);
@@ -175,7 +180,7 @@ function stateEvidence(text: string): StateEvidence {
     const afterFollowing = words[i + 3];
     // In "Please state your state of mind", the noun must not undo the
     // instruction. The explicit request for a state of residence still fills.
-    if (foundVerb && next === 'of' && following !== 'residence') return 'verb';
+    if (foundVerb && next === 'of' && !isResidence(words, i + 2)) return 'verb';
     const ifLocation = next === 'if' && (
       following === 'in' || following === 'outside' || following === 'applicable' ||
       following === 'any' || following === 'us' || following === 'canada' ||
@@ -196,10 +201,10 @@ function stateEvidence(text: string): StateEvidence {
     else if (following === 'u' && afterFollowing === 's') requestedState += 2;
     const requestedLocation = whichOrWhat && (
       (words[requestedState] === 'state' &&
-        (words[requestedState + 1] !== 'of' || words[requestedState + 2] === 'residence')) ||
+        (words[requestedState + 1] !== 'of' || isResidence(words, requestedState + 2))) ||
       following === 'province' || following === 'region' ||
       (following === 'your' && afterFollowing === 'state' &&
-        words[i + 4] === 'of' && words[i + 5] === 'residence')
+        words[i + 4] === 'of' && isResidence(words, i + 5))
     );
     const isVerb = !whyHelp && (
       STATE_VERB_PREFIXES.has(previous) || STATE_VERB_OBJECTS.has(next) ||
@@ -217,7 +222,7 @@ function stateEvidence(text: string): StateEvidence {
             next === 'clearly') && explanationWord(following)) ||
           (next === 'if' && !ifLocation) ||
           (theInstruction && following !== 'reason' && following !== 'reasons' &&
-            words[i + 4] === 'of' && words[i + 5] !== 'residence')) {
+            words[i + 4] === 'of' && !isResidence(words, i + 5))) {
         explanation = true;
       }
     } else if (!explanation) {
@@ -367,7 +372,7 @@ function matchRule(label: string, el: HTMLInputElement | HTMLTextAreaElement): R
   // button. <select> and combobox-style <input> dropdowns are excluded by the
   // caller (applyStandardFills / findOpenQuestions), not here.
   if (el instanceof HTMLTextAreaElement) return undefined;
-  const visible = visibleLabelParts(el).map(normalize);
+  const visible = visibleLabelParts(el).map(normalize).filter(Boolean);
   return RULES.find((rule) => {
     if (rule !== STATE_FIELD_RULE && rule !== STATE_OR_CITY_FIELD_RULE) return rule.test.test(label);
     const attributes = [

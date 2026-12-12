@@ -285,6 +285,24 @@ describe('state matching through the fill and question paths', () => {
     expect(input.value).toBe('');
   });
 
+  it.each(['permanent', 'current', 'legal', 'primary'])(
+    'fills an explicitly requested state of %s residence', (qualifier) => {
+      const { input, root } = rootFor('Please state your state of ' + qualifier + ' residence', {
+        name: 'state',
+      });
+      expect(applyStandardFills(profile, root).filled).toBe(1);
+      expect(input.value).toBe('Ohio');
+    },
+  );
+
+  it('uses the state-or-city placeholder when a wrapping label is just whitespace', () => {
+    const { input, root } = rootFor('  \n\t ', {
+      placeholder: 'Which state or city are you willing to relocate to? *',
+    });
+    expect(applyStandardFills(profile, root).filled).toBe(1);
+    expect(input.value).toBe('Ohio');
+  });
+
   it('still fills an explicitly requested state of residence', () => {
     const { input, root } = rootFor('Please state your state of residence', { name: 'state' });
     expect(applyStandardFills(profile, root).filled).toBe(1);
