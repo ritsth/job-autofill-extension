@@ -501,7 +501,7 @@ function labeledExperience(lower: string, kind: 'required' | 'preferred'): strin
       : 'preferred\\s+years?\\s+of\\s+experience|years?\\s+of\\s+experience\\s+preferred';
   // The value can sit after a colon or on the next line, so \s* spans the newline.
   const m = lower.match(new RegExp(`(?:${label})\\s*[:\\-]?\\s*([^\\n.]{1,40})`));
-  const v = m?.[1]?.trim() ?? '';
+  const v = (m?.[1]?.trim() ?? '').replace(REPEATED_YEAR_COUNT_RE, '$1');
   // Genuine ATS values follow ":" or a newline (e.g. "Required Years of
   // Experience: Bachelor's degree, 3-5 years"). If the capture begins with a
   // comma, the label matched mid-prose after an inline year count
@@ -575,9 +575,21 @@ const EXPERIENCE_PREF_CUE =
 const EXPERIENCE_NOUN_PHRASE =
   String.raw`(?:[ \t]+of)?[ \t]+(?:(?:relevant|professional)[ \t]+)?experience`;
 
+// Collapse a repeated parenthetical numeral only inside experience durations
+// ("five (5) years", "ten (10)+ years", "three (3) to five (5) years") so
+// unrelated counts ("two (2) letters", "two (2) references") keep their
+// original length and cannot shorten fixed-width matching windows (#435).
+const REPEATED_YEAR_COUNT = String.raw`(?<![\w.])(20|1[0-9]|[1-9])[ \t]*\([ \t]*\1[ \t]*\)`;
+const REPEATED_YEAR_COUNT_RE = new RegExp(REPEATED_YEAR_COUNT, 'g');
+const REPEATED_DURATION_NUMERAL = new RegExp(
+  String.raw`${REPEATED_YEAR_COUNT}(?=(?:[ \t]*\+)?(?:[ \t]*(?:to|–|—|-)[ \t]*(20|1[0-9]|[1-9])(?!\d)(?:[ \t]*\([ \t]*\2[ \t]*\))?(?:[ \t]*\+)?)?[ \t]*(?:years|yrs|year|yr)\b)`,
+  'g',
+);
+
 /** Pulls required / preferred years-of-experience figures from the posting. */
 function extractExperience(text: string): { required: string | null; preferred: string | null } {
-  const lower = text.toLowerCase();
+  const rawLower = text.toLowerCase();
+  const lower = rawLower.replace(REPEATED_DURATION_NUMERAL, '$1');
   // A 1–20 year count (with leading/trailing-digit guards so "50 years" doesn't
   // match as "5"). This is only a cheap backstop now — the real guard against
   // company-age numbers ("For more than 50 years, we have…") is that we only read
@@ -622,8 +634,10 @@ function extractExperience(text: string): { required: string | null; preferred: 
   };
 
   // Labelled fields win — they're the explicit answer and catch non-numeric values.
+  // Run on rawLower so collapsing repeated numerals in prose cannot shorten the
+  // 40-char label capture and pull trailing clauses into the value (#435).
   const preferred =
-    labeledExperience(lower, 'preferred') ??
+    labeledExperience(rawLower, 'preferred') ??
     (() => {
       const forward = forwardPreferred();
       if (forward) return fmt(forward);
@@ -632,7 +646,7 @@ function extractExperience(text: string): { required: string | null; preferred: 
       return before ? fmt(before) : null;
     })();
   let required =
-    labeledExperience(lower, 'required') ?? findNear('minimum|min\\.?|at least|required|must have|or more');
+    labeledExperience(rawLower, 'required') ?? findNear('minimum|min\\.?|at least|required|must have|or more');
   // "N years of experience" — the common requirement phrasing, where the number is
   // bound directly to "experience" (the anchoring cue). The YR cap (≤20) rejects
   // company-age numbers like "50 years…"; "industry" is intentionally NOT a cue

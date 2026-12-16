@@ -643,9 +643,119 @@ describe('analyze — experience extraction', () => {
       expect(analyze('Our founders have over 15 yrs of experience in logistics.').experience.required).toBeNull();
     });
 
-    it('still ignores a decimal count and a parenthetical numeral', () => {
+    it('still ignores a decimal count', () => {
       expect(analyze('1.5 yrs of experience required.').experience.required).toBeNull();
-      expect(analyze('Five (5) years of experience required.').experience.required).toBeNull();
+    });
+  });
+
+  // Formal postings often repeat a duration in parentheses ("Five (5) years",
+  // "5 (five) years"). After number-word normalization that leaves "5 (5) years",
+  // blocking the matcher unless the repeated parenthetical numeral is collapsed (#435).
+  describe('a repeated parenthetical numeral does not block the match (#435)', () => {
+    it('reads durations repeated in parentheses while keeping controls unchanged', () => {
+      for (const [text, want] of [
+        ['Five (5) years of experience required.', '5+ yrs'],
+        ['Ten (10)+ years of experience required.', '10+ yrs'],
+        ['Minimum of three (3) years of experience.', '3+ yrs'],
+        ['At least two (2) years of relevant experience.', '2+ yrs'],
+        ['5 (five) years of experience required.', '5+ yrs'],
+        ['Three (3) to five (5) years of experience required.', '3–5 yrs'],
+        // Space runs around optional plus and range tokens still match cleanly.
+        ['Ten (10)  +   years of experience required.', '10+ yrs'],
+        ['Three (3)   to   five (5)   years of experience required.', '3–5 yrs'],
+        ['Three (3)+  -  five (5)+  years of experience required.', '3–5 yrs'],
+        // Controls: plain spelled-out and numeric forms stay unchanged.
+        ['Five years of experience required.', '5+ yrs'],
+        ['5 years of experience required.', '5+ yrs'],
+      ] as const) {
+        expect(analyze(text).experience.required, text).toBe(want);
+      }
+
+      expect(analyze('Five (5) years of experience preferred.').experience).toEqual({
+        required: null,
+        preferred: '5+ yrs',
+      });
+      expect(analyze('Required Years of Experience: three (3) to five (5)').experience).toEqual({
+        required: '3–5 yrs',
+        preferred: null,
+      });
+    });
+
+    it('does not collapse non-duration numerals or shorten unrelated matching windows', () => {
+      // Eligibility window regression: collapsing "two (2)" in "two (2) letters"
+      // would pull "required" inside the 40-char citizenship restriction window.
+      const citizenship = analyze(
+        'U.S. citizenship preferred, two (2) letters of recommendation required.',
+      );
+      expect(citizenship.verdict).toBe('caution');
+      expect(citizenship.restrictions).toEqual([]);
+      expect(citizenship.cautions).toContain('U.S. citizenship preferred');
+
+      // Experience cue window regression: collapsing "two (2)" in "two (2) references"
+      // would pull "5 years" inside the 20-char "minimum" lookahead window.
+      expect(
+        analyze('Minimum of two (2) references; 5 years of experience preferred.').experience,
+      ).toEqual({
+        required: null,
+        preferred: '5+ yrs',
+      });
+      expect(
+        analyze('Minimum of two (2) references; five (5) years of experience preferred.').experience,
+      ).toEqual({
+        required: null,
+        preferred: '5+ yrs',
+      });
+
+      // Labelled 40-char capture regression: labeledExperience must read the
+      // unshortened lowercase text so collapsing "5 (5)" cannot pull a later
+      // "not required" clause into the 40-char capture and turn it into "None".
+      expect(
+        analyze('Required years of experience: 5 (5) years of Python, degree not required.')
+          .experience,
+      ).toEqual({
+        required: '5+ yrs',
+        preferred: null,
+      });
+      expect(
+        analyze('Preferred years of experience: 5 (5) years of Python, degree not required.')
+          .experience.preferred,
+      ).toBe('5+ yrs');
+    });
+
+    it('handles long space runs after repeated numerals without catastrophic backtracking', () => {
+      const spaces = ' '.repeat(20_000);
+      for (const text of [
+        `Five (5)${spaces}x`,
+        `Five (5)${spaces}+${spaces}x`,
+        `Five (5) to ten (10)${spaces}x`,
+        `Five (5)${spaces}to ten (10)${spaces}x`,
+      ]) {
+        expect(analyze(text).experience.required, text.slice(0, 24)).toBeNull();
+      }
+    });
+
+    it('leaves different, lone, decimal, or cross-line parenthetical numbers alone', () => {
+      for (const text of [
+        'Python 3 (3.10) years of experience required.',
+        'Five (6) years of experience required.',
+        '15 (5) years of experience required.',
+        '1.5 (5) years of experience required.',
+        '(5) years of experience required.',
+      ]) {
+        expect(analyze(text).experience.required, text).toBeNull();
+      }
+
+      expect(
+        analyze('Experience with Python 3 (3.10) and 4 years of experience required.').experience
+          .required,
+      ).toBe('4+ yrs');
+
+      // Horizontal whitespace only: a parenthetical number on the next line must
+      // not be collapsed onto the previous line's count.
+      expect(analyze('Required years of experience: 5\n(5) years preferred.').experience).toEqual({
+        required: '5+ yrs',
+        preferred: null,
+      });
     });
   });
 
