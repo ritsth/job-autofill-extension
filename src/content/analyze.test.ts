@@ -660,6 +660,10 @@ describe('analyze — experience extraction', () => {
         ['At least two (2) years of relevant experience.', '2+ yrs'],
         ['5 (five) years of experience required.', '5+ yrs'],
         ['Three (3) to five (5) years of experience required.', '3–5 yrs'],
+        // Space runs around optional plus and range tokens still match cleanly.
+        ['Ten (10)  +   years of experience required.', '10+ yrs'],
+        ['Three (3)   to   five (5)   years of experience required.', '3–5 yrs'],
+        ['Three (3)+  -  five (5)+  years of experience required.', '3–5 yrs'],
         // Controls: plain spelled-out and numeric forms stay unchanged.
         ['Five years of experience required.', '5+ yrs'],
         ['5 years of experience required.', '5+ yrs'],
@@ -701,6 +705,33 @@ describe('analyze — experience extraction', () => {
         required: null,
         preferred: '5+ yrs',
       });
+
+      // Labelled 40-char capture regression: labeledExperience must read the
+      // unshortened lowercase text so collapsing "5 (5)" cannot pull a later
+      // "not required" clause into the 40-char capture and turn it into "None".
+      expect(
+        analyze('Required years of experience: 5 (5) years of Python, degree not required.')
+          .experience,
+      ).toEqual({
+        required: '5+ yrs',
+        preferred: null,
+      });
+      expect(
+        analyze('Preferred years of experience: 5 (5) years of Python, degree not required.')
+          .experience.preferred,
+      ).toBe('5+ yrs');
+    });
+
+    it('handles long space runs after repeated numerals without catastrophic backtracking', () => {
+      const spaces = ' '.repeat(20_000);
+      for (const text of [
+        `Five (5)${spaces}x`,
+        `Five (5)${spaces}+${spaces}x`,
+        `Five (5) to ten (10)${spaces}x`,
+        `Five (5)${spaces}to ten (10)${spaces}x`,
+      ]) {
+        expect(analyze(text).experience.required, text.slice(0, 24)).toBeNull();
+      }
     });
 
     it('leaves different, lone, decimal, or cross-line parenthetical numbers alone', () => {

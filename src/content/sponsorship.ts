@@ -582,13 +582,14 @@ const EXPERIENCE_NOUN_PHRASE =
 const REPEATED_YEAR_COUNT = String.raw`(?<![\w.])(20|1[0-9]|[1-9])[ \t]*\([ \t]*\1[ \t]*\)`;
 const REPEATED_YEAR_COUNT_RE = new RegExp(REPEATED_YEAR_COUNT, 'g');
 const REPEATED_DURATION_NUMERAL = new RegExp(
-  String.raw`${REPEATED_YEAR_COUNT}(?=[ \t]*\+?(?:[ \t]*(?:to|–|—|-)[ \t]*(20|1[0-9]|[1-9])(?!\d)(?:[ \t]*\([ \t]*\2[ \t]*\))?[ \t]*\+?)?[ \t]*(?:years|yrs|year|yr)\b)`,
+  String.raw`${REPEATED_YEAR_COUNT}(?=(?:[ \t]*\+)?(?:[ \t]*(?:to|–|—|-)[ \t]*(20|1[0-9]|[1-9])(?!\d)(?:[ \t]*\([ \t]*\2[ \t]*\))?(?:[ \t]*\+)?)?[ \t]*(?:years|yrs|year|yr)\b)`,
   'g',
 );
 
 /** Pulls required / preferred years-of-experience figures from the posting. */
 function extractExperience(text: string): { required: string | null; preferred: string | null } {
-  const lower = text.toLowerCase().replace(REPEATED_DURATION_NUMERAL, '$1');
+  const rawLower = text.toLowerCase();
+  const lower = rawLower.replace(REPEATED_DURATION_NUMERAL, '$1');
   // A 1–20 year count (with leading/trailing-digit guards so "50 years" doesn't
   // match as "5"). This is only a cheap backstop now — the real guard against
   // company-age numbers ("For more than 50 years, we have…") is that we only read
@@ -633,8 +634,10 @@ function extractExperience(text: string): { required: string | null; preferred: 
   };
 
   // Labelled fields win — they're the explicit answer and catch non-numeric values.
+  // Run on rawLower so collapsing repeated numerals in prose cannot shorten the
+  // 40-char label capture and pull trailing clauses into the value (#435).
   const preferred =
-    labeledExperience(lower, 'preferred') ??
+    labeledExperience(rawLower, 'preferred') ??
     (() => {
       const forward = forwardPreferred();
       if (forward) return fmt(forward);
@@ -643,7 +646,7 @@ function extractExperience(text: string): { required: string | null; preferred: 
       return before ? fmt(before) : null;
     })();
   let required =
-    labeledExperience(lower, 'required') ?? findNear('minimum|min\\.?|at least|required|must have|or more');
+    labeledExperience(rawLower, 'required') ?? findNear('minimum|min\\.?|at least|required|must have|or more');
   // "N years of experience" — the common requirement phrasing, where the number is
   // bound directly to "experience" (the anchoring cue). The YR cap (≤20) rejects
   // company-age numbers like "50 years…"; "industry" is intentionally NOT a cue
