@@ -500,7 +500,15 @@ function labeledExperience(lower: string, kind: 'required' | 'preferred'): strin
       ? '(?:required\\s+)?years?\\s+of\\s+experience|experience\\s+required|minimum\\s+(?:years?\\s+of\\s+)?experience'
       : 'preferred\\s+years?\\s+of\\s+experience|years?\\s+of\\s+experience\\s+preferred';
   // The value can sit after a colon or on the next line, so \s* spans the newline.
-  const m = lower.match(new RegExp(`(?:${label})\\s*[:\\-]?\\s*([^\\n.]{1,40})`));
+  // Ignore un-coloned labels immediately preceded by an inline year count on the same line
+  // (e.g. "5 years of experience required, 8 years preferred") without rejecting
+  // genuine colon-delimited ATS fields after a heading number ("Section 3 Years of experience: 5")
+  // or labels on the line after an earlier number ("Job ID: 123\nYears of experience: 3-5") (#476).
+  const m = lower.match(
+    new RegExp(
+      `(?:(?<!\\d\\+?[ \\t]*(?:(?:years?|yrs?)[ \\t]+of[ \\t]+)?)(?:${label})\\s*[:\\-]?|(?:${label})\\s*:)\\s*([^\\n.]{1,40})`,
+    ),
+  );
   const v = m?.[1]?.trim() ?? '';
   // Genuine ATS values follow ":" or a newline (e.g. "Required Years of
   // Experience: Bachelor's degree, 3-5 years"). If the capture begins with a
@@ -599,13 +607,33 @@ function extractExperience(text: string): { required: string | null; preferred: 
   const isAttachedExperiencePreference = (fromIndex: number): boolean =>
     attachedPrefAtRe.test(lower.slice(fromIndex));
 
-  const findNear = (cues: string): string | null => {
+  // Mask an explicitly waived count before the required and preferred scans. Preserve
+  // offsets for the company-boast and attached-preference checks, and use a
+  // clause boundary so a cue cannot accidentally bind across the waiver.
+  const waivedRe = new RegExp(
+    `${YR}(?:${EXPERIENCE_NOUN_PHRASE})?(?:[ \\t]+|\\s+is\\s+)not[ \\t]+(?:required|necessary|needed)\\b`,
+    'g',
+  );
+  let hasWaiver = false;
+  const unwaivedLower = lower.replace(waivedRe, (match) => {
+    hasWaiver = true;
+    return '.'.padEnd(match.length, ' ');
+  });
+
+  const findNear = (): string | null => {
+    // Only introducing cues can belong to the next count in "5 years required 8 years preferred".
+    const introducing = 'minimum|min\\.?|at least|must have';
+    const trailing = 'required|or more';
     // Prefer "N years <cue>" (the common phrasing) over "<cue> … N years".
     // Keep the windows tight so a cue binds to the adjacent number, not one a
     // clause away ("8 years preferred, 5 years required").
-    const after = lower.match(new RegExp(`${YR}[^.!?]{0,12}?(?:${cues})`));
+    const after = unwaivedLower.match(
+      new RegExp(
+        `${YR}(?:${EXPERIENCE_NOUN_PHRASE})?(?:[^.!?;,\\n()\\d]{0,12}?\\(?|[ \\t]*(?:,|\\r?\\n)[ \\t]*\\(?)(?:${trailing}|(?:${introducing})(?![ \\t]+\\d))(?!\\w)`,
+      ),
+    );
     if (after) return fmt(after);
-    const before = lower.match(new RegExp(`(?:${cues})[^.!?]{0,20}?${YR}`));
+    const before = unwaivedLower.match(new RegExp(`(?:${introducing}|${trailing})[^.!?]{0,20}?${YR}`));
     return before ? fmt(before) : null;
   };
 
@@ -613,8 +641,8 @@ function extractExperience(text: string): { required: string | null; preferred: 
   // start wins so a later "N years of experience preferred" cannot outrank an
   // earlier "N years preferred" (#469 review).
   const forwardPreferred = (): RegExpMatchArray | null => {
-    const attached = lower.match(attachedPrefRe);
-    const shortAfter = lower.match(new RegExp(`${YR}[^.!?]{0,12}?(?:${SHORT_PREF_CUES})`));
+    const attached = unwaivedLower.match(attachedPrefRe);
+    const shortAfter = unwaivedLower.match(new RegExp(`${YR}[^.!?]{0,12}?(?:${SHORT_PREF_CUES})`));
     if (attached && shortAfter) {
       return (attached.index ?? 0) <= (shortAfter.index ?? 0) ? attached : shortAfter;
     }
@@ -623,16 +651,16 @@ function extractExperience(text: string): { required: string | null; preferred: 
 
   // Labelled fields win — they're the explicit answer and catch non-numeric values.
   const preferred =
-    labeledExperience(lower, 'preferred') ??
+    labeledExperience(unwaivedLower, 'preferred') ??
     (() => {
       const forward = forwardPreferred();
       if (forward) return fmt(forward);
       // Legacy backwards fallback only when no forward cue matched.
-      const before = lower.match(new RegExp(`(?:${SHORT_PREF_CUES})[^.!?]{0,20}?${YR}`));
+      const before = unwaivedLower.match(new RegExp(`(?:${SHORT_PREF_CUES})[^.!?]{0,20}?${YR}`));
       return before ? fmt(before) : null;
     })();
   let required =
-    labeledExperience(lower, 'required') ?? findNear('minimum|min\\.?|at least|required|must have|or more');
+    labeledExperience(unwaivedLower, 'required') ?? findNear();
   // "N years of experience" — the common requirement phrasing, where the number is
   // bound directly to "experience" (the anchoring cue). The YR cap (≤20) rejects
   // company-age numbers like "50 years…"; "industry" is intentionally NOT a cue
@@ -644,7 +672,7 @@ function extractExperience(text: string): { required: string | null; preferred: 
   // 4 years" and "We're looking for someone with 5 years" are still requirements.
   // Skip when the same figure is an attached experience preference (#469).
   if (!required) {
-    const generic = lower.matchAll(
+    const generic = unwaivedLower.matchAll(
       new RegExp(`${YR}\\s+(?:of\\s+)?(?:experience|exp\\b|professional|relevant)\\b`, 'g'),
     );
     for (const m of generic) {
@@ -656,7 +684,7 @@ function extractExperience(text: string): { required: string | null; preferred: 
   }
   // Last resort: explicit "no experience" / entry-level phrasing with no number.
   if (!required) {
-    if (/\bno(?:\s+prior)?\s+experience\s+(?:is\s+)?(?:required|necessary|needed)\b/.test(lower)) required = 'None';
+    if (hasWaiver || /\bno(?:\s+prior)?\s+experience\s+(?:is\s+)?(?:required|necessary|needed)\b/.test(lower)) required = 'None';
     else if (/\b(entry[- ]level|new grad(?:uate)?s?)\b/.test(lower)) required = 'New grad';
   }
   return { required, preferred };
